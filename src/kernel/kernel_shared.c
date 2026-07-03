@@ -13,13 +13,13 @@ KernelShared *g_kernel = NULL;
 
 // 在堆上分配本进程专用的内核状态区
 static KernelShared *ks_local_create(void) {
-    KernelShared *k = calloc(1, sizeof(KernelShared));  
+    KernelShared *k = calloc(1, sizeof(KernelShared));
     if (!k) return NULL;
     k->total_pages = (int)MEM_TOTAL_PAGES;
-    k->free_pages = k->total_pages - (int)MEM_KERNEL_PAGES;
+    k->free_pages = k->total_pages - (int)MEM_KERNEL_PAGES; // 扣除内核预留页
     for (int i = 0; i < (int)MEM_KERNEL_PAGES; i++)
         k->page_bitmap[i / 8] |= (uint8_t)(1U << (i % 8));
-    k->current_idx = -1;
+    k->current_idx = -1;  // 尚无运行进程
     k->next_pid = 1;
     k->initialized = 1;
     pthread_mutex_init(&k->lock, NULL);
@@ -30,7 +30,7 @@ static KernelShared *ks_local_create(void) {
 KernelShared *kernel_shared_create(void) {
     KernelShared *k = mmap(NULL, sizeof(KernelShared),
                            PROT_READ | PROT_WRITE,
-                           MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+                           MAP_SHARED | MAP_ANONYMOUS, -1, 0); // 匿名共享映射
     if (k == MAP_FAILED) return NULL;
     memset(k, 0, sizeof(KernelShared));
     k->total_pages = (int)MEM_TOTAL_PAGES;
@@ -42,7 +42,7 @@ KernelShared *kernel_shared_create(void) {
 
     pthread_mutexattr_t attr;
     pthread_mutexattr_init(&attr);
-    pthread_mutexattr_setpshared(&attr, PTHREAD_PROCESS_SHARED);
+    pthread_mutexattr_setpshared(&attr, PTHREAD_PROCESS_SHARED); // 锁须跨进程
     pthread_mutex_init(&k->lock, &attr);
     pthread_mutexattr_destroy(&attr);
 
@@ -66,8 +66,8 @@ void kernel_shared_destroy(KernelShared *k) {
 
 // 初始化本进程专用的内核状态区
 int kernel_local_init(void) {
-    if (g_kernel) return 0; 
-    g_kernel = ks_local_create();
+    if (g_kernel) return 0;              // 已初始化
+    g_kernel = ks_local_create();        // 本地 Shell 模式用堆分配
     return g_kernel ? 0 : -1;
 }
 

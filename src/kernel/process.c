@@ -172,12 +172,13 @@ static void proc_dup_fd(ProcFD *dst, const ProcFD *src)
 // 复制父进程地址空间与 fd，子进程返回 0
 int proc_fork(void)
 {
-    PCB *parent = proc_current();
+    PCB *parent = proc_current(); // 获取当前执行 fork 的父进程 PCB
     if (parent == NULL) return -1;
 
-    PCB *child = proc_alloc();
-    if (child == NULL) return -1;
+    PCB *child = proc_alloc();     // 分配一个新的 PCB，并初始化分配 PID 等基础资源
+    if (child == NULL) return -1; // 分配失败
 
+    // 逐页复制父进程地址空间
     for (int i = 0; i < MEM_MAX_PROCESS_PAGES; i++) {
         if (parent->p_page_table[i] != 0) {
             int new_page = mem_alloc_pages(1);
@@ -185,11 +186,11 @@ int proc_fork(void)
             child->p_page_table[i] = (uint32_t)new_page;
             uint32_t src_phys = parent->p_page_table[i] * MEM_PAGE_SIZE;
             uint32_t dst_phys = (uint32_t)new_page * MEM_PAGE_SIZE;
-            mem_copy(dst_phys, src_phys, MEM_PAGE_SIZE);
+            mem_copy(dst_phys, src_phys, MEM_PAGE_SIZE); // 拷贝整页 4KB
         }
     }
 
-    memcpy(&child->p_cpu, &parent->p_cpu, sizeof(CPUContext));
+    memcpy(&child->p_cpu, &parent->p_cpu, sizeof(CPUContext)); // 复制 PC、寄存器等
     child->p_cpu.ticks_left = CPU_TIMESLICE;
 
     child->p_ppid = parent->p_pid;
@@ -204,16 +205,16 @@ int proc_fork(void)
     strncpy(child->p_name, parent->p_name, PROC_NAME_LEN - 1);
 
     for (int i = 0; i < PROC_MAX_FD; i++)
-        proc_dup_fd(&child->p_ofile[i], &parent->p_ofile[i]);
+        proc_dup_fd(&child->p_ofile[i], &parent->p_ofile[i]); // 复制 fd，管道加引用
 
-    child->p_cpu.regs[0] = 0;
+    child->p_cpu.regs[0] = 0; // 子进程 fork 返回 0
 
     if (parent->p_child_count < PROC_MAX_COUNT)
         parent->p_children[parent->p_child_count++] = child->p_pid;
 
-    parent->p_cpu.regs[0] = child->p_pid;
+    parent->p_cpu.regs[0] = child->p_pid; // 父进程 fork 返回子 PID
 
-    sched_enqueue(child);
+    sched_enqueue(child); // 子进程进入就绪队列
 
     return (int)child->p_pid;
 }
@@ -266,6 +267,7 @@ int upx_load(PCB *p, const uint8_t *data, uint32_t size)
     if (upx_validate(data, size) != 0) return -1;
     const UPXHeader *hdr = (const UPXHeader *)data;
 
+    // exec 替换映像：释放旧页表占用的物理页
     for (int i = 0; i < MEM_MAX_PROCESS_PAGES; i++) {
         if (p->p_page_table[i] != 0) {
             mem_free_pages((int)p->p_page_table[i], 1);
@@ -283,6 +285,7 @@ int upx_load(PCB *p, const uint8_t *data, uint32_t size)
     uint32_t total_pages = text_pages + data_pages + bss_pages + stack_pages;
     if (total_pages > MEM_MAX_PROCESS_PAGES) return -1;
 
+    // 分配 text 段，从虚拟地址 0 起
     uint32_t virt = MEM_USER_START;
     for (uint32_t i = 0; i < text_pages; i++) {
         int phys = mem_alloc_pages(1);
@@ -292,6 +295,7 @@ int upx_load(PCB *p, const uint8_t *data, uint32_t size)
     p->p_text_start = MEM_USER_START;
     p->p_text_pages = text_pages;
 
+    // 分配 data 段，紧接 text 之后
     uint32_t data_virt = virt + text_pages * MEM_PAGE_SIZE;
     for (uint32_t i = 0; i < data_pages; i++) {
         int phys = mem_alloc_pages(1);
@@ -301,6 +305,7 @@ int upx_load(PCB *p, const uint8_t *data, uint32_t size)
     p->p_data_start = data_virt;
     p->p_data_pages = data_pages;
 
+    // 分配 bss 段（未初始化数据，后续清零）
     uint32_t bss_virt = data_virt + data_pages * MEM_PAGE_SIZE;
     for (uint32_t i = 0; i < bss_pages; i++) {
         int phys = mem_alloc_pages(1);
@@ -309,6 +314,7 @@ int upx_load(PCB *p, const uint8_t *data, uint32_t size)
     }
     p->p_bss_end = bss_virt + bss_pages * MEM_PAGE_SIZE;
 
+    // 栈从高地址 PROC_STACK_TOP 向下分配
     uint32_t stack_virt = PROC_STACK_TOP - stack_pages * MEM_PAGE_SIZE;
     for (uint32_t i = 0; i < stack_pages; i++) {
         int phys = mem_alloc_pages(1);
@@ -318,9 +324,9 @@ int upx_load(PCB *p, const uint8_t *data, uint32_t size)
             p->p_page_table[page_idx] = (uint32_t)phys;
     }
     p->p_stack_top = PROC_STACK_TOP;
-    p->p_heap_brk = p->p_bss_end;
+    p->p_heap_brk = p->p_bss_end; // 堆从 bss 末尾开始（sbrk 用）
 
-
+    // 拷贝 text 段到虚拟地址
     {
         const uint8_t *text_src = data + sizeof(UPXHeader);
         for (uint32_t i = 0; i < hdr->text_size; i++) {
@@ -330,6 +336,7 @@ int upx_load(PCB *p, const uint8_t *data, uint32_t size)
         }
     }
 
+    // 拷贝 data 段
     {
         const uint8_t *data_src = data + sizeof(UPXHeader) + hdr->text_size;
         for (uint32_t i = 0; i < hdr->data_size; i++) {
@@ -339,13 +346,14 @@ int upx_load(PCB *p, const uint8_t *data, uint32_t size)
         }
     }
 
+    // bss 清零
     for (uint32_t i = 0; i < bss_pages * MEM_PAGE_SIZE; i++) {
         uint32_t phys;
         if (cpu_virt_to_phys(&p->p_cpu, p->p_bss_end + i, &phys) == 0)
             mem_write8(phys, 0);
     }
 
-    p->p_cpu.pc = hdr->entry;
+    p->p_cpu.pc = hdr->entry;                      // 入口为指令索引
     p->p_cpu.regs[CPU_REG_SP] = p->p_stack_top - 4;
     p->p_cpu.regs[0] = 0;
     p->p_cpu.flags = 0;
@@ -358,19 +366,19 @@ int upx_load(PCB *p, const uint8_t *data, uint32_t size)
 // 从路径加载 UPX 程序并替换进程映像
 int proc_exec(PCB *p, const char *path)
 {
-    int fd = vfs_open(path, O_RDONLY);
+    int fd = vfs_open(path, O_RDONLY); // 经 VFS 打开可执行文件
     if (fd < 0) return -1;
 
-    uint8_t *buf = (uint8_t *)malloc(1024 * 1024);
+    uint8_t *buf = (uint8_t *)malloc(1024 * 1024); // 宿主堆缓冲，最多 1MB
     if (buf == NULL) { vfs_close(fd); return -1; }
     int total = 0, n;
     while (total < 1024 * 1024 && (n = vfs_read(fd, buf + total, 4096)) > 0)
-        total += n;
+        total += n; // 读入完整 UPX 文件
     vfs_close(fd);
 
     if (total <= 0) { free(buf); return -1; }
 
-    int rc = upx_load(p, buf, (uint32_t)total);
+    int rc = upx_load(p, buf, (uint32_t)total); // 替换当前进程映像
     free(buf);
     return rc;
 }
@@ -407,9 +415,9 @@ int proc_wait(int *status)
 void proc_exit(int code)
 {
     PCB *p = proc_current();
-    if (p == NULL || p->p_pid == 0) return;
+    if (p == NULL || p->p_pid == 0) return; // init 进程不能 exit
 
-    
+    // 孤儿进程交给 init（PID 0）收养
     PCB *init = proc_find(0);
     for (int i = 0; i < p->p_child_count; i++) {
         PCB *child = proc_find(p->p_children[i]);
@@ -422,7 +430,7 @@ void proc_exit(int code)
     }
 
     p->p_exit_code = code;
-    p->p_state = PROC_ZOMBIE;
+    p->p_state = PROC_ZOMBIE; // 等待父进程 wait 回收
     p->p_cpu.regs[0] = (uint32_t)code;
 }
 

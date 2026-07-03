@@ -109,12 +109,12 @@ int pipe_read(int pipe_id, char *buf, int count)
     if (p == NULL) return -1;
 
     for (int spin = 0; spin < 100000; spin++) {
-        int n = pipe_try_read(p, buf, count);
+        int n = pipe_try_read(p, buf, count); // 非阻塞尝试读
         if (n > 0) return n;
-        if (p->writers == 0) return 0;
-        sched_cooperate();
+        if (p->writers == 0) return 0;        // 无写端，EOF
+        sched_cooperate();                    // 让写者进程运行
         if (p->count == 0 && p->writers > 0 && sched_ready_count() == 0)
-            return -1;
+            return -1; // 防止死锁
     }
     return -1;
 }
@@ -133,8 +133,8 @@ int pipe_write(int pipe_id, const char *buf, int count)
             total += n;
             continue;
         }
-        if (p->readers == 0) return -1;
-        sched_cooperate();
+        if (p->readers == 0) return -1; // 无读端，写失败
+        sched_cooperate();              // 缓冲区满，等读者消费
         if (p->count == PIPE_BUF_SIZE && p->readers > 0 && sched_ready_count() == 0)
             return total > 0 ? total : -1;
     }

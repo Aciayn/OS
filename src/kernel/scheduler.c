@@ -79,22 +79,22 @@ static void sched_reap_zombies(void)
 // 运行进程直至时间片用完、系统调用或退出
 static int sched_run_slice(PCB *p)
 {
-    ipc_deliver_signals(p);
+    ipc_deliver_signals(p);              // 投递待处理信号
     if (p->p_state == PROC_ZOMBIE) return 1;
 
     while (p->p_cpu.ticks_left > 0 && p->p_state == PROC_RUNNING) {
-        int rc = cpu_step(&p->p_cpu);
-        if (rc != 1) continue;
-        if (p->p_cpu.sycall_halt == 2) {
+        int rc = cpu_step(&p->p_cpu);    // 执行一条指令
+        if (rc != 1) continue;           // rc==0：继续；rc==1：需特殊处理
+        if (p->p_cpu.sycall_halt == 2) { // SYSCALL 指令
             syscall_dispatch(p, p->p_cpu.syscall_no);
             p->p_cpu.sycall_halt = 0;
             ipc_deliver_signals(p);
-            if (p->p_state == PROC_ZOMBIE) return 1;
-        } else if (p->p_cpu.sycall_halt == 1) {
+            if (p->p_state == PROC_ZOMBIE) return 1; // EXIT 后变僵尸
+        } else if (p->p_cpu.sycall_halt == 1) { // HALT 指令
             proc_exit(0);
             return 1;
         }
-        if (p->p_cpu.ticks_left > 0) continue;
+        if (p->p_cpu.ticks_left > 0) continue; // 时间片未耗尽则继续
     }
     return 0;
 }
@@ -128,20 +128,22 @@ int sched_tick(void)
 {
     if (g_kernel == NULL || !g_kernel->sched_inited) return 1;
 
-    sched_reap_zombies();
+    sched_reap_zombies(); // 回收被 init 收养的僵尸
 
     PCB *cur = proc_current();
+    // 无当前进程或状态不对时，从就绪队列取下一个
     if (cur == NULL || cur->p_state == PROC_ZOMBIE || cur->p_state == PROC_FREE || cur->p_state == PROC_READY) {
         cur = sched_pick_next();
-        if (cur == NULL) { sched_reap_zombies(); return 1; }
+        if (cur == NULL) { sched_reap_zombies(); return 1; } // 无可运行进程
         proc_set_current(cur);
-        cur->p_cpu.ticks_left = CPU_TIMESLICE;
+        cur->p_cpu.ticks_left = CPU_TIMESLICE; // 重置 100 条指令
     }
 
     while (cur->p_cpu.ticks_left > 0) {
-        if (sched_run_slice(cur)) break;
+        if (sched_run_slice(cur)) break; // syscall/exit/zombie 时退出内层循环
     }
 
+    // 时间片用完且仍 RUNNING：重新入队尾部（轮转）
     if (cur->p_state == PROC_RUNNING && cur->p_pid != 0) {
         cur->p_cpu.ticks_left = CPU_TIMESLICE;
         sched_enqueue(cur);
@@ -155,5 +157,5 @@ int sched_tick(void)
     }
     proc_set_current(next);
     next->p_cpu.ticks_left = CPU_TIMESLICE;
-    return 0;
+    return 0; // main 中 while(sched_tick()==0) 继续调度
 }

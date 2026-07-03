@@ -26,3 +26,22 @@ script/websrv
 
 /build-asan
 */build-asan
+# AI / 本地辅助文件
+CLAUDE.md
+.cursor/
+.claude/
+
+# 课程报告 / 演示产物（不上传）
+*.pdf
+doc/*.html
+doc/*.png
+doc/实验报告*
+doc/验收*
+doc/个人验收*
+doc/架构层次图*
+doc/源文件目录结构.txt
+doc/kernel核心函数注释*
+doc/generate_report_flowcharts.py
+
+# 本地复制目录
+source_submit_*/

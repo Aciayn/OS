@@ -12,19 +12,19 @@ extern KernelShared *g_kernel;
 // 初始化页位图，预留内核区并统计空闲页
 int mem_init(void)
 {
-    if (g_kernel == NULL) return -1;
+    if (g_kernel == NULL) return -1;              // 全局内核区尚未创建
 
-    if (g_kernel->free_pages > 0) return 0;
+    if (g_kernel->free_pages > 0) return 0;       // 已初始化（serve 子进程 attach 时跳过）
 
-    g_kernel->total_pages = (int)MEM_TOTAL_PAGES;
-    memset(g_kernel->phys_mem, 0, MEM_TOTAL_SIZE);
+    g_kernel->total_pages = (int)MEM_TOTAL_PAGES; // 32768 页 = 128MB / 4KB
+    memset(g_kernel->phys_mem, 0, MEM_TOTAL_SIZE); // 物理内存数组清零
 
-    int bitmap_bytes = (g_kernel->total_pages + 7) / 8;
+    int bitmap_bytes = (g_kernel->total_pages + 7) / 8; // 位图占用的字节数
     memset(g_kernel->page_bitmap, 0, (size_t)bitmap_bytes);
 
-    int kernel_pages = (int)MEM_KERNEL_PAGES;
+    int kernel_pages = (int)MEM_KERNEL_PAGES;   // 4096 页（16MB）预留给内核
     for (int i = 0; i < kernel_pages; i++)
-        g_kernel->page_bitmap[i / 8] |= (uint8_t)(1U << (i % 8));
+        g_kernel->page_bitmap[i / 8] |= (uint8_t)(1U << (i % 8)); // 标记为已占用
     g_kernel->free_pages = g_kernel->total_pages - kernel_pages;
     return 0;
 }
@@ -32,9 +32,7 @@ int mem_init(void)
 // 释放内存子系统（共享模式下由宿主进程回收）
 void mem_shutdown(void)
 {
-
     if (g_kernel == NULL) return;
-
 }
 
 // 连续分配 n 个空闲物理页，返回起始页号
@@ -42,22 +40,22 @@ int mem_alloc_pages(int n)
 {
     if (g_kernel == NULL || n <= 0 || n > g_kernel->free_pages) return -1;
 
-    int run_start = -1, run_len = 0;
+    int run_start = -1, run_len = 0; // 当前连续空闲段起点与长度
     for (int i = 0; i < g_kernel->total_pages; i++) {
-        if ((g_kernel->page_bitmap[i / 8] & (1U << (i % 8))) == 0) {
+        if ((g_kernel->page_bitmap[i / 8] & (1U << (i % 8))) == 0) { // 第 i 页空闲
             if (run_start < 0) run_start = i;
             run_len++;
-            if (run_len >= n) {
+            if (run_len >= n) { // 找到足够长的连续段
                 for (int j = run_start; j < run_start + n; j++)
                     g_kernel->page_bitmap[j / 8] |= (uint8_t)(1U << (j % 8));
                 g_kernel->free_pages -= n;
-                return run_start;
+                return run_start; // 返回起始页号，非字节地址
             }
         } else {
-            run_start = -1; run_len = 0;
+            run_start = -1; run_len = 0; // 遇到已占用页，重新扫描
         }
     }
-    return -1;
+    return -1; // 无足够连续空闲页
 }
 
 // 释放从 page 开始的 n 个物理页
@@ -94,8 +92,9 @@ static int addr_valid(uint32_t addr)
 // 从物理地址读 32 位整数
 uint32_t mem_read32(uint32_t phys_addr)
 {
-    if (!addr_valid(phys_addr + 3)) return 0;
+    if (!addr_valid(phys_addr + 3)) return 0; // 确保 phys_addr..+3 均在 128MB 内
     uint8_t *p = g_kernel->phys_mem + phys_addr;
+    // 小端序：低地址字节为低位
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 

@@ -59,6 +59,7 @@ void syscall_dispatch(PCB *p, uint32_t no)
 {
     if (p == NULL) return;
 
+    // 约定：R1/R2/R3 传参，R0 为返回值
     uint32_t arg1 = p->p_cpu.regs[1];
     uint32_t arg2 = p->p_cpu.regs[2];
     uint32_t arg3 = p->p_cpu.regs[3];
@@ -67,7 +68,7 @@ void syscall_dispatch(PCB *p, uint32_t no)
     switch (no) {
 
     case SYSCALL_EXIT:
-        proc_exit((int)arg1);
+        proc_exit((int)arg1);          // arg1 = 退出码
         *ret = 0;
         break;
 
@@ -86,7 +87,7 @@ void syscall_dispatch(PCB *p, uint32_t no)
         int status = 0;
         int cpid = proc_wait(&status);
         if (cpid >= 0 && arg1 != 0) {
-            cpu_write32(&p->p_cpu, arg1, (uint32_t)status);
+            cpu_write32(&p->p_cpu, arg1, (uint32_t)status); // 写退出码到用户缓冲区
         }
         *ret = (uint32_t)cpid;
         break;
@@ -98,20 +99,20 @@ void syscall_dispatch(PCB *p, uint32_t no)
 
     case SYSCALL_OPEN: {
         char path[256];
-        if (syscall_read_str(p, arg1, path, (int)sizeof(path)) != 0) { *ret = (uint32_t)-1; break; }
+        if (syscall_read_str(p, arg1, path, (int)sizeof(path)) != 0) { *ret = (uint32_t)-1; break; } // arg1=路径虚拟地址
         {
-            int fifo_fd = ipc_fifo_open(p, path, (uint16_t)arg2);
+            int fifo_fd = ipc_fifo_open(p, path, (uint16_t)arg2); // 先尝试有名管道
             if (fifo_fd >= 0) { *ret = (uint32_t)fifo_fd; break; }
         }
-        int fs_fd = vfs_open(path, (uint16_t)arg2);
+        int fs_fd = vfs_open(path, (uint16_t)arg2); // arg2=O_RDONLY 等模式
         if (fs_fd < 0) { *ret = (uint32_t)-1; break; }
-        int pfd = proc_alloc_fd(p);
+        int pfd = proc_alloc_fd(p);      // 分配进程本地 fd（0..15）
         if (pfd < 0) { vfs_close(fs_fd); *ret = (uint32_t)-1; break; }
-        p->p_ofile[pfd].fd_type = PROC_FD_FILE;
-        p->p_ofile[pfd].fd_fs_fd = fs_fd;
-        p->p_ofile[pfd].fd_mode = (int)arg2;
-        p->p_ofile[pfd].fd_pos = 0;
-        *ret = (uint32_t)pfd;
+        p->p_ofile[pfd].fd_type  = PROC_FD_FILE;
+        p->p_ofile[pfd].fd_fs_fd = fs_fd; // 关联 VFS 层 fd
+        p->p_ofile[pfd].fd_mode  = (int)arg2;
+        p->p_ofile[pfd].fd_pos   = 0;
+        *ret = (uint32_t)pfd;            // 返回进程 fd，非 fs_fd
         break;
     }
 
@@ -122,15 +123,15 @@ void syscall_dispatch(PCB *p, uint32_t no)
         break;
 
     case SYSCALL_READ: {
-        int fd = (int)arg1;
+        int fd = (int)arg1;              // 进程 fd
         if (fd < 0 || fd >= PROC_MAX_FD) { *ret = (uint32_t)-1; break; }
         ProcFD *pfd = &p->p_ofile[fd];
         if (PROC_FD_IS_PIPE_RD(pfd->fd_type)) {
             char tmp[512];
-            int chunk = (int)arg3 > 512 ? 512 : (int)arg3;
+            int chunk = (int)arg3 > 512 ? 512 : (int)arg3; // arg3=请求字节数
             int n = pipe_read(pfd->fd_pipe_id, tmp, chunk);
             if (n < 0) { *ret = (uint32_t)-1; break; }
-            for (int i = 0; i < n; i++) {
+            for (int i = 0; i < n; i++) { // 拷到用户虚拟缓冲区 arg2
                 uint32_t phys;
                 if (cpu_virt_to_phys(&p->p_cpu, arg2 + (uint32_t)i, &phys) == 0)
                     mem_write8(phys, (uint8_t)tmp[i]);
@@ -150,7 +151,7 @@ void syscall_dispatch(PCB *p, uint32_t no)
         } else if (fd == 0 && pfd->fd_type == PROC_FD_TERM) {
             char tmp[512];
             int chunk = (int)arg3 > 512 ? 512 : (int)arg3;
-            ssize_t n = read(STDIN_FILENO, tmp, (size_t)chunk);
+            ssize_t n = read(STDIN_FILENO, tmp, (size_t)chunk); // 宿主 stdin
             if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) { *ret = 0; break; }
             if (n <= 0) { *ret = (uint32_t)-1; break; }
             for (ssize_t i = 0; i < n; i++) {
@@ -172,7 +173,7 @@ void syscall_dispatch(PCB *p, uint32_t no)
         if (PROC_FD_IS_PIPE_WR(pfd->fd_type)) {
             char tmp[512];
             int chunk = (int)arg3 > 512 ? 512 : (int)arg3;
-            for (int i = 0; i < chunk; i++) {
+            for (int i = 0; i < chunk; i++) { // 从用户虚拟地址 arg2 读数据
                 uint32_t phys;
                 if (cpu_virt_to_phys(&p->p_cpu, arg2 + (uint32_t)i, &phys) == 0)
                     tmp[i] = (char)mem_read8(phys);
@@ -202,7 +203,7 @@ void syscall_dispatch(PCB *p, uint32_t no)
             }
             tmp[chunk] = '\0';
             for (int i = 0; i < chunk; i++) {
-                if (tmp[i] == '\n') fputc('\r', stdout);
+                if (tmp[i] == '\n') fputc('\r', stdout); // 终端输出到宿主 stdout
                 fputc(tmp[i], stdout);
             }
             fflush(stdout);

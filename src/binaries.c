@@ -75,12 +75,28 @@ static uint32_t counter_text[] = {
     CPU_ENCODE(OP_MOVI, 1, 0, 0, 1),
     CPU_ENCODE(OP_SYSCALL, 0, 0, 0, 8),
 
+    CPU_ENCODE(OP_MOVI, 9, 0, 0, 1),
+    CPU_ENCODE(OP_MOVI, 11, 0, 0, 2047),
+    CPU_ENCODE(OP_MOVI, 12, 0, 0, 0),
+    CPU_ENCODE(OP_MOVI, 13, 0, 0, 3),
+    CPU_ENCODE(OP_MOVI, 7, 0, 0, 0),
+    CPU_ENCODE(OP_MOVI, 8, 0, 0, 0),
+    CPU_ENCODE(OP_ADD,  8, 8, 9, 0),
+    CPU_ENCODE(OP_CMP,  0, 8, 11, 0),
+    CPU_ENCODE(OP_JNZ,  0, 0, 0, -2),
+    CPU_ENCODE(OP_ADD,  7, 7, 9, 0),
+    CPU_ENCODE(OP_CMP,  0, 7, 11, 0),
+    CPU_ENCODE(OP_JNZ,  0, 0, 0, -6),
+    CPU_ENCODE(OP_ADD,  12, 12, 9, 0),
+    CPU_ENCODE(OP_CMP,  0, 12, 13, 0),
+    CPU_ENCODE(OP_JNZ,  0, 0, 0, -10),
+
     CPU_ENCODE(OP_MOVI, 8, 0, 0, 1),
     CPU_ENCODE(OP_ADD,  4, 4, 8, 0),
 
     CPU_ENCODE(OP_MOVI, 8, 0, 0, 10),
     CPU_ENCODE(OP_CMP,  0, 4, 8, 0),
-    CPU_ENCODE(OP_JNZ,  0, 0, 0, -16),
+    CPU_ENCODE(OP_JNZ,  0, 0, 0, -30),
     CPU_ENCODE(OP_SYSCALL, 0, 0, 0, 0),
 };
 

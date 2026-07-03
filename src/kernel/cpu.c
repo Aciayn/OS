@@ -30,12 +30,12 @@ void cpu_init(CPUContext *ctx, uint32_t entry_pc, uint32_t stack_top)
 int cpu_virt_to_phys(const CPUContext *ctx, uint32_t virt_addr, uint32_t *out_phys)
 {
     if (ctx == NULL || out_phys == NULL) return -1;
-    uint32_t page_idx = virt_addr >> VIRT_PAGE_SHIFT;
-    uint32_t offset = virt_addr & VIRT_PAGE_MASK;
+    uint32_t page_idx = virt_addr >> VIRT_PAGE_SHIFT; // 虚拟页号
+    uint32_t offset = virt_addr & VIRT_PAGE_MASK;     // 页内偏移 0..4095
     if (page_idx >= MEM_MAX_PROCESS_PAGES) return -1;
-    PCB *p = CPU_TO_PCB(ctx);
-    uint32_t phys_page = p->p_page_table[page_idx];
-    if (phys_page == 0) return -1;
+    PCB *p = CPU_TO_PCB(ctx);                         // 由 CPU 上下文反查所属 PCB
+    uint32_t phys_page = p->p_page_table[page_idx];  // 页表项：物理页号
+    if (phys_page == 0) return -1;                    // 0 表示未映射
     *out_phys = (phys_page * VIRT_PAGE_SIZE) + offset;
     return 0;
 }
@@ -90,25 +90,26 @@ int cpu_map_page(CPUContext *ctx, uint32_t virt_addr)
 int cpu_step(CPUContext *ctx)
 {
     if (ctx == NULL) return 1;
-    ctx->ticks_left--;
+    ctx->ticks_left--; // 本时间片剩余可执行指令数减 1
 
+    // PC 为指令索引，每条指令 4 字节
     uint32_t inst = cpu_read32(ctx, ctx->pc * 4);
-    uint32_t op = CPU_OPCODE(inst);
-    uint32_t rd = CPU_RD(inst);
-    uint32_t rs1 = CPU_RS1(inst);
-    uint32_t rs2 = CPU_RS2(inst);
-    int32_t  imm = CPU_IMM12(inst);
+    uint32_t op = CPU_OPCODE(inst);  // 操作码（高 8 位）
+    uint32_t rd = CPU_RD(inst);      // 目标寄存器
+    uint32_t rs1 = CPU_RS1(inst);    // 源寄存器 1
+    uint32_t rs2 = CPU_RS2(inst);    // 源寄存器 2
+    int32_t  imm = CPU_IMM12(inst);  // 12 位立即数（有符号）
 
     uint32_t *r = ctx->regs;
 
     switch (op) {
     case OP_HALT:
-        ctx->sycall_halt = 1;
+        ctx->sycall_halt = 1;              // 标记：因 HALT 停止
         ctx->syscall_no = SYSCALL_EXIT;
-        return 1;
+        return 1;                          // 通知调度器处理退出
 
     case OP_MOVI:
-        if (rd < CPU_NUM_REGS) r[rd] = (uint32_t)(int32_t)imm;
+        if (rd < CPU_NUM_REGS) r[rd] = (uint32_t)(int32_t)imm; // 立即数加载
         ctx->pc++;
         break;
 
@@ -119,7 +120,7 @@ int cpu_step(CPUContext *ctx)
 
     case OP_LD:
         if (rd < CPU_NUM_REGS && rs1 < CPU_NUM_REGS) {
-            uint32_t addr = r[rs1] + (uint32_t)imm;
+            uint32_t addr = r[rs1] + (uint32_t)imm; // 基址 + 偏移
             r[rd] = cpu_read32(ctx, addr);
         }
         ctx->pc++;
@@ -128,7 +129,7 @@ int cpu_step(CPUContext *ctx)
     case OP_ST:
         if (rs1 < CPU_NUM_REGS && rs2 < CPU_NUM_REGS) {
             uint32_t addr = r[rs1] + (uint32_t)imm;
-            cpu_write32(ctx, addr, r[rs2]);
+            cpu_write32(ctx, addr, r[rs2]); // 写入 rs2 到 [rs1+imm]
         }
         ctx->pc++;
         break;
@@ -177,13 +178,13 @@ int cpu_step(CPUContext *ctx)
 
     case OP_CMP:
         if (rs1 < CPU_NUM_REGS && rs2 < CPU_NUM_REGS) {
-            ctx->flags = (r[rs1] == r[rs2]) ? CPU_FLAG_ZF : 0;
+            ctx->flags = (r[rs1] == r[rs2]) ? CPU_FLAG_ZF : 0; // 相等置零标志
         }
         ctx->pc++;
         break;
 
     case OP_JMP:
-        ctx->pc = (uint32_t)((int32_t)ctx->pc + imm);
+        ctx->pc = (uint32_t)((int32_t)ctx->pc + imm); // PC 相对跳转
         break;
 
     case OP_JZ:
@@ -202,12 +203,12 @@ int cpu_step(CPUContext *ctx)
 
     case OP_CALL:
         r[CPU_REG_SP] -= 4;
-        cpu_write32(ctx, r[CPU_REG_SP], ctx->pc + 1);
+        cpu_write32(ctx, r[CPU_REG_SP], ctx->pc + 1); // 压入返回地址
         ctx->pc = (uint32_t)((int32_t)ctx->pc + imm);
         break;
 
     case OP_RET:
-        ctx->pc = cpu_read32(ctx, r[CPU_REG_SP]);
+        ctx->pc = cpu_read32(ctx, r[CPU_REG_SP]); // 弹出返回地址
         r[CPU_REG_SP] += 4;
         break;
 
@@ -228,9 +229,9 @@ int cpu_step(CPUContext *ctx)
         break;
 
     case OP_SYSCALL:
-        ctx->sycall_halt = 2;
-        ctx->syscall_no = (uint32_t)imm;
-        ctx->pc++;
+        ctx->sycall_halt = 2;              // 标记：因系统调用停止
+        ctx->syscall_no = (uint32_t)imm;   // imm12 为系统调用号
+        ctx->pc++;                         // 返回后继续下一条指令
         return 1;
 
     case OP_LUI:
@@ -239,12 +240,12 @@ int cpu_step(CPUContext *ctx)
         break;
 
     default:
-        ctx->pc++;
+        ctx->pc++; // 未知操作码：跳过
         break;
     }
 
     if (ctx->ticks_left == 0) {
-        return 1;
+        return 1; // 时间片耗尽，需调度切换
     }
-    return 0;
+    return 0;     // 正常执行完一条，继续在本时间片内运行
 }
